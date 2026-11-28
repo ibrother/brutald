@@ -282,19 +282,19 @@ jobs:
             -v "${GITHUB_WORKSPACE}/gh-pages-dir:/repo:ro" \
             debian:13 \
             bash -c 'set -euo pipefail
-              install -d -m 0755 /etc/apt/keyrings /tmp/apt-sources
+              install -d -m 0755 /etc/apt/keyrings
               cp /repo/gpg.key /etc/apt/keyrings/brutald.asc
+              rm -rf /etc/apt/sources.list /etc/apt/sources.list.d/*
               for suite in trixie resolute stonking; do
-                cat > /tmp/apt-sources/brutald.sources <<EOF
+                cat > /etc/apt/sources.list.d/brutald.sources <<EOF
           Types: deb
           URIs: file:///repo/apt
           Suites: ${suite}
           Components: main
           Signed-By: /etc/apt/keyrings/brutald.asc
           EOF
-                apt-get update -o Dir::Etc::sourcelist="-" -o Dir::Etc::sourceparts="/tmp/apt-sources" -o APT::Get::List-Cleanup="0"
-                apt-cache policy brutald | grep -F "Candidate:"
-                apt-cache policy brutald | grep -qv "Candidate: (none)"
+                apt-get update
+                apt-cache policy brutald | tee /dev/stderr | grep -F "Candidate:" | grep -qv "(none)"
               done
             '
 
