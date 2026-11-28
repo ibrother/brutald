@@ -1,0 +1,344 @@
+name: Build, Package & Publish
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Version to build (e.g. 1.0.0 or v1.0.0; leave empty to derive from commit)'
+        required: false
+        default: ''
+      publish_pages:
+        description: 'Publish packages & repo metadata to gh-pages branch'
+        required: false
+        type: boolean
+        default: true
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-pages
+  cancel-in-progress: false
+
+jobs:
+  release:
+    name: Build, package & publish (amd64 + arm64)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve version and publish targets
+        id: meta
+        run: |
+          set -euo pipefail
+          if [[ "${GITHUB_REF}" == refs/tags/v* ]]; then
+            RAW="${GITHUB_REF_NAME}"
+            IS_TAG="true"
+            SHOULD_PUBLISH="true"
+          else
+            IS_TAG="false"
+            SHOULD_PUBLISH="${{ inputs.publish_pages }}"
+            if [ -n "${{ inputs.version }}" ]; then
+              RAW="${{ inputs.version }}"
+            else
+              RAW="0.0.0-dev.${GITHUB_SHA:0:7}"
+            fi
+          fi
+
+          VERSION="${RAW#v}"
+          TAG_NAME="v${VERSION}"
+          OWNER_LOWER="$(printf '%s' "${GITHUB_REPOSITORY_OWNER}" | tr '[:upper:]' '[:lower:]')"
+          REPO_NAME="${GITHUB_REPOSITORY#*/}"
+          PAGES_URL="https://${OWNER_LOWER}.github.io/${REPO_NAME}"
+
+          {
+            echo "version=${VERSION}"
+            echo "tag_name=${TAG_NAME}"
+            echo "is_tag=${IS_TAG}"
+            echo "should_publish=${SHOULD_PUBLISH}"
+            echo "pages_url=${PAGES_URL}"
+          } >> "${GITHUB_OUTPUT}"
+
+          echo "version=${VERSION} tag=${TAG_NAME} is_tag=${IS_TAG} publish=${SHOULD_PUBLISH} pages_url=${PAGES_URL}"
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Vet, test, and cross-compile static binaries (amd64 + arm64)
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          go vet ./...
+          go test -race -v ./...
+
+          mkdir -p dist/bin
+          for arch in amd64 arm64; do
+            echo "Building linux/${arch}..."
+            CGO_ENABLED=0 GOOS=linux GOARCH="${arch}" \
+              go build -trimpath -ldflags="-s -w -X main.version=${VERSION}" \
+              -o "dist/bin/brutald-${arch}" ./cmd/brutald
+          done
+          ./dist/bin/brutald-amd64 version
+
+      - name: Build .deb and .tar.gz packages (amd64 + arm64)
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist/deb dist/tar
+          for arch in amd64 arm64; do
+            BINARY="dist/bin/brutald-${arch}" VERSION="${VERSION}" ARCH="${arch}" \
+              OUT_DIR=dist/deb SRC_DIR="${GITHUB_WORKSPACE}" VERIFY=0 \
+              bash packaging/deb/build-deb.sh
+
+            BINARY="dist/bin/brutald-${arch}" VERSION="${VERSION}" ARCH="${arch}" \
+              OUT_DIR=dist/tar SRC_DIR="${GITHUB_WORKSPACE}" \
+              bash packaging/tar/build-tar.sh
+          done
+
+      - name: Smoke-test .deb and install.sh in Debian 13 container
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          DEB_FILE="$(basename dist/deb/brutald_*_amd64.deb)"
+          TAR_FILE="$(basename dist/tar/brutald_*_linux_amd64.tar.gz)"
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work:ro" \
+            -e VERSION="${VERSION}" \
+            -e DEB_FILE="${DEB_FILE}" \
+            -e TAR_FILE="${TAR_FILE}" \
+            debian:13 \
+            bash -c 'set -euo pipefail
+              dpkg -i "/work/dist/deb/${DEB_FILE}"
+              /usr/bin/brutald version | grep -F "${VERSION}"
+              test -f /etc/brutald/config.toml
+              grep -q "ExecStart=/usr/bin/brutald" /usr/lib/systemd/system/brutald.service
+              test -d /var/lib/brutald
+              dpkg --purge brutald
+
+              bash /work/packaging/install.sh --tarball "/work/dist/tar/${TAR_FILE}"
+              /usr/local/bin/brutald version | grep -F "${VERSION}"
+              test -f /etc/brutald/config.toml
+              test -f /etc/systemd/system/brutald.service
+              bash /work/packaging/install.sh --uninstall --purge
+              test ! -e /usr/local/bin/brutald
+            '
+
+      - name: Build Fedora RPMs (x86_64 + aarch64) in fedora:latest container
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          docker build -t fedora-repo-tools - <<'EOF'
+          FROM fedora:latest
+          RUN dnf install -y --setopt=install_weak_deps=False rpm-build rpm-sign createrepo_c gnupg2 \
+              && dnf clean all
+          EOF
+
+          mkdir -p dist/rpm
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -w /work \
+            -e VERSION="${VERSION}" \
+            fedora-repo-tools \
+            bash -c 'set -euo pipefail
+              BINARY=/work/dist/bin/brutald-amd64 TARGET_ARCH=x86_64 OUT_DIR=/work/dist/rpm SRC_DIR=/work VERIFY=1 \
+                bash /work/packaging/rpm/build-rpm.sh
+              BINARY=/work/dist/bin/brutald-arm64 TARGET_ARCH=aarch64 OUT_DIR=/work/dist/rpm SRC_DIR=/work VERIFY=0 \
+                bash /work/packaging/rpm/build-rpm.sh
+            '
+          sudo chown -R "$(id -u):$(id -g)" dist
+
+      - name: Import GPG key and export public keys
+        id: gpg
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GPG_PRIVATE_KEY}" ]; then
+            echo "::error::Missing repository secret GPG_PRIVATE_KEY. Configure it in Settings -> Secrets and variables -> Actions."
+            exit 1
+          fi
+
+          SECRETS_DIR="${RUNNER_TEMP}/gpg-secrets"
+          GNUPG_DIR="${RUNNER_TEMP}/gnupg"
+          mkdir -p "${SECRETS_DIR}" "${GNUPG_DIR}"
+          chmod 700 "${SECRETS_DIR}" "${GNUPG_DIR}"
+          printf 'allow-loopback-pinentry\n' > "${GNUPG_DIR}/gpg-agent.conf"
+
+          printf '%s\n' "${GPG_PRIVATE_KEY}" > "${SECRETS_DIR}/private.key"
+          printf '%s' "${GPG_PASSPHRASE}" > "${SECRETS_DIR}/passphrase"
+          chmod 600 "${SECRETS_DIR}/private.key" "${SECRETS_DIR}/passphrase"
+
+          export GNUPGHOME="${GNUPG_DIR}"
+          gpg --batch --quiet --pinentry-mode loopback --passphrase-file "${SECRETS_DIR}/passphrase" \
+            --import "${SECRETS_DIR}/private.key"
+
+          KEY_FPR="$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')"
+          [ -n "${KEY_FPR}" ] || { echo "::error::Failed to read GPG key fingerprint"; exit 1; }
+
+          gpg --batch --yes --armor --export "${KEY_FPR}" > "${SECRETS_DIR}/gpg.key"
+          gpg --batch --yes --export "${KEY_FPR}" > "${SECRETS_DIR}/gpg.gpg"
+
+          {
+            echo "key_fpr=${KEY_FPR}"
+            echo "secrets_dir=${SECRETS_DIR}"
+            echo "gnupg_dir=${GNUPG_DIR}"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Sign RPMs, update gh-pages (retain latest 2 versions), and generate signed APT/DNF repos
+        if: steps.meta.outputs.should_publish == 'true'
+        env:
+          GNUPGHOME: ${{ steps.gpg.outputs.gnupg_dir }}
+        run: |
+          set -euo pipefail
+          # 1. Sign newly built RPMs before assembling release & repo assets
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -v "${{ steps.gpg.outputs.secrets_dir }}:/secrets:ro" \
+            -e MODE=sign-rpms \
+            -e TARGET_DIR=/work/dist/rpm \
+            -e GPG_PRIVATE_KEY_FILE=/secrets/private.key \
+            -e GPG_PASSPHRASE_FILE=/secrets/passphrase \
+            fedora-repo-tools \
+            bash /work/packaging/repo/sign-and-build-rpm-repo.sh
+          sudo chown -R "$(id -u):$(id -g)" dist
+
+          # 2. Checkout existing gh-pages branch (or initialize orphan)
+          rm -rf gh-pages-dir
+          if git ls-remote --exit-code --heads origin gh-pages >/dev/null 2>&1; then
+            git clone --depth=1 --branch gh-pages \
+              "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" gh-pages-dir
+          else
+            mkdir -p gh-pages-dir
+            git -C gh-pages-dir init -b gh-pages
+            git -C gh-pages-dir remote add origin \
+              "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git"
+          fi
+
+          # 3. Update gh-pages tree (keep latest 2 versions) & assemble GitHub Release assets
+          python3 packaging/repo/publish_repo.py \
+            --pages-dir gh-pages-dir \
+            --artifacts-dir dist \
+            --version "${{ steps.meta.outputs.version }}" \
+            --base-url "${{ steps.meta.outputs.pages_url }}" \
+            --repo-slug "${{ github.repository }}" \
+            --keep-versions 2 \
+            --install-script packaging/install.sh \
+            --gpg-key-asc "${{ steps.gpg.outputs.secrets_dir }}/gpg.key" \
+            --gpg-key-gpg "${{ steps.gpg.outputs.secrets_dir }}/gpg.gpg" \
+            --release-out release-assets
+
+          # 4. Sign SHA256SUMS files
+          for sums in "gh-pages-dir/releases/${{ steps.meta.outputs.tag_name }}/SHA256SUMS" "release-assets/SHA256SUMS"; do
+            if [ -f "${sums}" ]; then
+              gpg --batch --yes \
+                --pinentry-mode loopback \
+                --passphrase-file "${{ steps.gpg.outputs.secrets_dir }}/passphrase" \
+                --digest-algo SHA256 \
+                --local-user "${{ steps.gpg.outputs.key_fpr }}" \
+                --armor --detach-sign \
+                --output "${sums}.asc" "${sums}"
+            fi
+          done
+
+          # 5. Generate & GPG-sign APT repository metadata (trixie, resolute, stonking)
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends dpkg-dev apt-utils
+          APT_DIR="${GITHUB_WORKSPACE}/gh-pages-dir/apt" \
+          GPG_KEY_ID="${{ steps.gpg.outputs.key_fpr }}" \
+          GPG_PASSPHRASE_FILE="${{ steps.gpg.outputs.secrets_dir }}/passphrase" \
+          bash packaging/repo/build-apt-repo.sh
+
+          # 6. Generate & GPG-sign DNF repodata in Fedora container
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work" \
+            -v "${{ steps.gpg.outputs.secrets_dir }}:/secrets:ro" \
+            -e MODE=build-repodata \
+            -e TARGET_DIR=/work/gh-pages-dir/rpm/fedora \
+            -e GPG_PRIVATE_KEY_FILE=/secrets/private.key \
+            -e GPG_PASSPHRASE_FILE=/secrets/passphrase \
+            fedora-repo-tools \
+            bash /work/packaging/repo/sign-and-build-rpm-repo.sh
+          sudo chown -R "$(id -u):$(id -g)" gh-pages-dir
+
+      - name: Verify APT (Debian 13 Sequoia sqv) and DNF/RPM signatures
+        if: steps.meta.outputs.should_publish == 'true'
+        run: |
+          set -euo pipefail
+          chmod -R a+rX gh-pages-dir
+
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}/gh-pages-dir:/repo:ro" \
+            debian:13 \
+            bash -c 'set -euo pipefail
+              install -d -m 0755 /etc/apt/keyrings /tmp/apt-sources
+              cp /repo/gpg.key /etc/apt/keyrings/brutald.asc
+              for suite in trixie resolute stonking; do
+                cat > /tmp/apt-sources/brutald.sources <<EOF
+          Types: deb
+          URIs: file:///repo/apt
+          Suites: ${suite}
+          Components: main
+          Signed-By: /etc/apt/keyrings/brutald.asc
+          EOF
+                apt-get update -o Dir::Etc::sourcelist="-" -o Dir::Etc::sourceparts="/tmp/apt-sources" -o APT::Get::List-Cleanup="0"
+                apt-cache policy brutald | grep -F "Candidate:"
+                apt-cache policy brutald | grep -qv "Candidate: (none)"
+              done
+            '
+
+          docker run --rm \
+            -v "${GITHUB_WORKSPACE}:/work:ro" \
+            -e MODE=verify \
+            -e TARGET_DIR=/work/gh-pages-dir/rpm/fedora \
+            -e GPG_PUBLIC_KEY_FILE=/work/gh-pages-dir/gpg.key \
+            fedora-repo-tools \
+            bash /work/packaging/repo/sign-and-build-rpm-repo.sh
+
+      - name: Push gh-pages branch
+        if: steps.meta.outputs.should_publish == 'true'
+        run: |
+          set -euo pipefail
+          cd gh-pages-dir
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if git diff --cached --quiet; then
+            echo "No changes to publish to gh-pages."
+          else
+            git commit -m "Publish brutald ${{ steps.meta.outputs.tag_name }}"
+            git push origin gh-pages
+          fi
+
+      - name: Create or update GitHub Release
+        if: steps.meta.outputs.is_tag == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.meta.outputs.tag_name }}
+          PAGES_URL: ${{ steps.meta.outputs.pages_url }}
+        run: |
+          set -euo pipefail
+          if gh release view "${TAG}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            gh release upload "${TAG}" release-assets/* --repo "${GITHUB_REPOSITORY}" --clobber
+          else
+            gh release create "${TAG}" release-assets/* \
+              --repo "${GITHUB_REPOSITORY}" \
+              --title "brutald ${TAG}" \
+              --generate-notes \
+              --notes "Packages and APT/DNF repositories are also published at ${PAGES_URL}."
+          fi
+
+      - name: Clean up temporary GPG material
+        if: always()
+        run: rm -rf "${RUNNER_TEMP}/gpg-secrets" "${RUNNER_TEMP}/gnupg"

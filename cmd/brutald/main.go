@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"flag"
+	"fmt"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -19,17 +20,31 @@ import (
 	"brutald/internal/tailer"
 )
 
+// version is overridden at build time via -ldflags "-X main.version=...".
+var version = "dev"
+
 // The log position only matters for catching up after a restart, and replaying a
 // slightly stale position is harmless (events are idempotent and old ones are
 // ignored), so it is written rarely. A clean shutdown always writes it.
 const tailSaveEvery = time.Hour
 
 func main() {
-	if len(os.Args) > 1 && os.Args[1] == "dump" {
-		os.Exit(runDump(os.Args[2:]))
+	if len(os.Args) > 1 {
+		switch os.Args[1] {
+		case "dump":
+			os.Exit(runDump(os.Args[2:]))
+		case "version", "-version", "--version":
+			fmt.Printf("brutald %s\n", version)
+			return
+		}
 	}
 	cfgPath := flag.String("config", "/etc/brutald/config.toml", "path to config file")
+	showVersion := flag.Bool("version", false, "print version and exit")
 	flag.Parse()
+	if *showVersion {
+		fmt.Printf("brutald %s\n", version)
+		return
+	}
 
 	log := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	cfg, err := config.Load(*cfgPath)
