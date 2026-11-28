@@ -1,0 +1,24 @@
+[Unit]
+Description=tcp-brutal dynamic rule daemon for sing-box
+After=network-online.target sing-box.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/brutald -config /etc/brutald/config.toml
+Restart=always
+RestartSec=3
+# Needs write access to /proc/net/tcp_brutal/rules and to change routes.
+User=root
+AmbientCapabilities=CAP_NET_ADMIN
+CapabilityBoundingSet=CAP_NET_ADMIN CAP_DAC_OVERRIDE
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/brutald
+StateDirectory=brutald
+MemoryMax=64M
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,37 @@
+# brutald configuration
+
+log_file  = "/var/log/sing-box/box.log"
+db_path   = "/var/lib/brutald/brutald.db"
+proc_path = "/proc/net/tcp_brutal/rules"
+
+# Default bandwidth (Mbps) for any authenticated user not listed below.
+default_mbps = 100
+
+# Remove a client IP's rule after no authenticated activity for this long.
+ttl = "24h"
+
+# How often to compare kernel rules with local state and persist to the database.
+reconcile_interval = "30s"
+
+# Disk writes are minimised: an IP that keeps connecting is renewed in the database only
+# when the stored expiry has less than this much time left (always exact in memory).
+# With ttl = 24h and renew_before = 1h a busy IP is written about once a day.
+# Must be > 0 and <= ttl.
+renew_before = "1h"
+
+# Install/remove the `congctl lock brutal` route (proto 233) for each rule.
+# Next hop and device are copied from the route the kernel already uses for that IP.
+# Set false if you manage routing yourself.
+manage_route = true
+
+# Optional: cwnd gain in tenths (0 = kernel default), and whether apps are locked out of
+# changing the congestion algorithm on matching sockets.
+gain = 0
+lock = true
+
+# Per-user bandwidth in Mbps. The user name is the "[name]" in sing-box log lines.
+# If several users share one public IP (NAT), the highest rate among the recently
+# active ones is applied.
+[users]
+# i = 200
+# alice = 50
