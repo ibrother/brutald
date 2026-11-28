@@ -1,0 +1,42 @@
+-----BEGIN PGP SIGNED MESSAGE-----
+Hash: SHA256
+
+Architectures: amd64 arm64
+Codename: stonking
+Components: main
+Date: Sat, 28 Nov 2026 14:14:43 +0000
+Description: brutald APT repository (Ubuntu 26.10 - stonking)
+Label: brutald
+Origin: brutald
+Suite: stonking
+MD5Sum:
+ 09e3879198d124f31f3d4bd934840f57              210 Release
+ 7a81687637db7c6d69b8edf197c3ce46              712 main/binary-amd64/Packages
+ 8bedad78591f01ac9dc73ddb28d4e973              486 main/binary-amd64/Packages.gz
+ 9ab20b0412d0af6ce8e510d1096333c7              712 main/binary-arm64/Packages
+ 403d85d9b3e47790f6b798eddb5b2764              487 main/binary-arm64/Packages.gz
+SHA1:
+ 53fd94c4cc59fb36636443c120143c8f9da14e0e              210 Release
+ 44505c5b047b82257e7d2942285fe063c58d0c19              712 main/binary-amd64/Packages
+ 03c8af7cba4ad3f4e1a9fb5170e48ff9634e0ad4              486 main/binary-amd64/Packages.gz
+ 0d92bc9bbe7a549f1e9e1250bcbdfd6281de3f08              712 main/binary-arm64/Packages
+ 40168a2d1fcf56581a1380bc525b70f382bf8668              487 main/binary-arm64/Packages.gz
+SHA256:
+ 6f1c8d901a4f7cf5e0c85ce1b2ca511020dfe3f32575be5730debd777a341d2d              210 Release
+ 77964725c9f471222adc876165242c9486a2646045615fba097440215cf4b1f5              712 main/binary-amd64/Packages
+ aef27a75e01cd7d26982ba8b66ad8886f03963b747a64cbe36e78ef9a4e2b3d4              486 main/binary-amd64/Packages.gz
+ 1f8c5d78264c5515418d89c0d0fcd8973d991ca619ae2f7bd7e4af0c9ca912c3              712 main/binary-arm64/Packages
+ f337b155451b4dcedfed3032ad28b2c1011a6b3e74279171b4307e8bd54ef2e0              487 main/binary-arm64/Packages.gz
+SHA512:
+ 14cea85aa1b597990dcd4764230f31c4ecb46256f587b0532d4b5f4fa7371db2d64111b233092edaad2d3de2c1fd5ed4c76fd9ae9fd8d5d3e52eef711b2c9ae5              210 Release
+ 5877235498636b64ef70dc507f28cae8e9c9b6a8b630f53c338ff79bdaac1a4d79f9b3dd17ef116088028d22f7b60fcf7c69ea142108f7701eb4a908cc9e5a91              712 main/binary-amd64/Packages
+ 52e925304d628c8bcf97f08f1eac30820b2b1703e14b74d57f3628d1e8a1bc21676b8e2d6dca15208bbee365ead52df677baffe0788b19e941344b81be8ca775              486 main/binary-amd64/Packages.gz
+ ab479b82a292fe7d621743a70bc7147a91dac71829f548292554f0558d3d3a825a52bc476412ad4f5f73324d18cae26bf68db7ef4549554eebd823ab7483c787              712 main/binary-arm64/Packages
+ dac05d0236064fd55b5d461cd67017c9727953b133318f45c0f980d8ca9feccaefc8ace127f7a00a6aa3f3befb8ccd56916c415778e36d2afcc6347ced528c17              487 main/binary-arm64/Packages.gz
+-----BEGIN PGP SIGNATURE-----
+
+iHUEARYIAB0WIQThIDGc4tGF5cuVHCbdmCjEO7FPGwUCawrh0wAKCRDdmCjEO7FP
+G5LfAP9Br11qmZ2jeLJYt3ilaDlUXxlyBHi2Gqa2SnOEDwaJzAEA7/RxB2uvYiJO
+5UKepPhnpLlXNrjjC4pVYWyihVPQWQM=
+=zWN1
+-----END PGP SIGNATURE-----

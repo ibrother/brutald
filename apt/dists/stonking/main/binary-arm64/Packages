@@ -1,0 +1,19 @@
+Package: brutald
+Version: 0.1.0-1
+Architecture: arm64
+Maintainer: ibrother <ibrother@users.noreply.github.com>
+Installed-Size: 3428
+Recommends: systemd
+Filename: pool/main/b/brutald/brutald_0.1.0-1_arm64.deb
+Size: 1157458
+MD5sum: 92c73f339bf5ae486511bb8703fcf953
+SHA1: 2fa4f28cc6b73e12be5c7956fb50836c2d90b219
+SHA256: 7ad1d63cd2df7ad1549752470a1d96b5ad6c781e86e4ab076697e088e4491515
+Section: net
+Priority: optional
+Homepage: https://github.com/ibrother/brutald
+Description: Dynamic tcp-brutal rule daemon for sing-box
+ brutald watches sing-box logs for authenticated client connections,
+ extracts their public IP addresses, and dynamically manages tcp-brutal
+ kernel pacing rules and congestion-control routes.
+
