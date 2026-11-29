@@ -17,3 +17,22 @@ Description: Dynamic tcp-brutal rule daemon for sing-box
  extracts their public IP addresses, and dynamically manages tcp-brutal
  kernel pacing rules and congestion-control routes.
 
+Package: brutald
+Version: 0.1.1-1
+Architecture: amd64
+Maintainer: ibrother <ibrother@users.noreply.github.com>
+Installed-Size: 4048
+Recommends: systemd
+Filename: pool/main/b/brutald/brutald_0.1.1-1_amd64.deb
+Size: 1503090
+MD5sum: 8358c47184c72d0e5cbf34a47c6f8ef5
+SHA1: debd31f35f029d609bcc949733002bb7e88828cf
+SHA256: 38b7ad383f3d9300e9a3b88af4c3a48feaa62824e21a930f2d69179ca52e008f
+Section: net
+Priority: optional
+Homepage: https://github.com/ibrother/brutald
+Description: Dynamic tcp-brutal rule daemon for sing-box
+ brutald watches sing-box logs for authenticated client connections,
+ extracts their public IP addresses, and dynamically manages tcp-brutal
+ kernel pacing rules and congestion-control routes.
+
