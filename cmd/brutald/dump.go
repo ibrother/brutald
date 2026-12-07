@@ -51,8 +51,7 @@ func runDump(args []string) int {
 			r.LastSeen.Local().Format("2006-01-02 15:04:05"), exp)
 	}
 	tw.Flush()
-	ino, off := db.TailPos()
-	fmt.Printf("\n%d rule(s); log position: inode=%d offset=%d\n", len(rows), ino, off)
+	fmt.Printf("\n%d rule(s)\n", len(rows))
 	return 0
 }
 

@@ -1,6 +1,6 @@
 [Unit]
-Description=tcp-brutal dynamic rule daemon for sing-box
-After=network-online.target sing-box.service
+Description=tcp-brutal dynamic rule daemon for sing-box and Xray
+After=network-online.target sing-box.service xray.service
 Wants=network-online.target
 
 [Service]
@@ -18,7 +18,7 @@ ProtectHome=yes
 PrivateTmp=yes
 ReadWritePaths=/var/lib/brutald
 StateDirectory=brutald
-MemoryMax=64M
+MemoryMax=128M
 
 [Install]
 WantedBy=multi-user.target

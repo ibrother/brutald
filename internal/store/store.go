@@ -1,13 +1,11 @@
 // Package store persists brutald state in an embedded bbolt (B+tree, copy-on-write,
-// fsync on commit) database. The data set is tiny: one record per client IP plus
-// the log read position.
+// fsync on commit) database. The data set is tiny: one record per client IP.
 package store
 
 import (
 	"encoding/binary"
 	"fmt"
 	"net/netip"
-	"strconv"
 	"time"
 
 	bolt "go.etcd.io/bbolt"
@@ -165,15 +163,4 @@ func (s *Store) Meta(k string) (string, bool) {
 		return nil
 	})
 	return out, ok
-}
-
-// TailPos returns the saved log position (inode 0 if none).
-func (s *Store) TailPos() (inode uint64, off int64) {
-	if v, ok := s.Meta("tail_inode"); ok {
-		inode, _ = strconv.ParseUint(v, 10, 64)
-	}
-	if v, ok := s.Meta("tail_off"); ok {
-		off, _ = strconv.ParseInt(v, 10, 64)
-	}
-	return
 }

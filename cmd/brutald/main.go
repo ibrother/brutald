@@ -8,25 +8,19 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
-	"strconv"
+	"sync"
 	"syscall"
 	"time"
 
 	"brutald/internal/config"
 	"brutald/internal/daemon"
 	"brutald/internal/kernel"
-	"brutald/internal/logparse"
+	"brutald/internal/source"
 	"brutald/internal/store"
-	"brutald/internal/tailer"
 )
 
 // version is overridden at build time via -ldflags "-X main.version=...".
 var version = "dev"
-
-// The log position only matters for catching up after a restart, and replaying a
-// slightly stale position is harmless (events are idempotent and old ones are
-// ignored), so it is written rarely. A clean shutdown always writes it.
-const tailSaveEvery = time.Hour
 
 func main() {
 	if len(os.Args) > 1 {
@@ -65,12 +59,25 @@ func main() {
 		os.Exit(1)
 	}
 	defer lock.Close()
+
 	db, err := store.Open(cfg.DBPath)
 	if err != nil {
 		log.Error("open db", "err", err)
 		os.Exit(1)
 	}
 	defer db.Close()
+
+	sources := make([]source.Source, 0, len(cfg.Sources))
+	sourceNames := make([]string, 0, len(cfg.Sources))
+	for _, sc := range cfg.Sources {
+		s, err := source.New(sc, log)
+		if err != nil {
+			log.Error("init source", "type", sc.Type, "address", sc.Address, "err", err)
+			os.Exit(1)
+		}
+		sources = append(sources, s)
+		sourceNames = append(sourceNames, s.Name())
+	}
 
 	var rt daemon.Router
 	if cfg.ManageRoute {
@@ -86,57 +93,34 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
-	ino, off := db.TailPos()
-	conns := logparse.NewConnTable(10*time.Minute, 50000)
-	tl := tailer.New(cfg.LogFile, ino, off, func(line []byte) {
-		ev, ok := logparse.Parse(line)
-		if !ok {
-			return
-		}
-		switch ev.Kind {
-		case logparse.KindFrom:
-			conns.Put(ev.ConnID, ev.Addr)
-		case logparse.KindUser:
-			if a, ok := conns.Get(ev.ConnID); ok {
-				d.Handle(ev, a)
-			}
-		}
-	}, log)
-
 	go func() {
 		tk := time.NewTicker(cfg.ReconcileInterval.D())
 		defer tk.Stop()
-		var lastIno uint64
-		var lastOff int64 = -1
-		var lastSave time.Time
 		for {
 			select {
 			case <-ctx.Done():
 				return
 			case <-tk.C:
-				i, o := tl.State()
-				var meta map[string]string
-				if (i != lastIno || o != lastOff) && time.Since(lastSave) >= tailSaveEvery {
-					meta = map[string]string{
-						"tail_inode": strconv.FormatUint(i, 10),
-						"tail_off":   strconv.FormatInt(o, 10),
-					}
-					lastIno, lastOff = i, o
-					lastSave = time.Now()
-				}
-				d.Tick(meta)
+				d.Tick(nil)
 			}
 		}
 	}()
 
-	log.Info("brutald started", "log", cfg.LogFile, "default_mbps", cfg.DefaultMbps,
-		"ttl", cfg.TTL.D(), "manage_route", cfg.ManageRoute)
-	_ = tl.Run(ctx)
+	log.Info("brutald started", "version", version, "sources", sourceNames,
+		"default_mbps", cfg.DefaultMbps, "ttl", cfg.TTL.D(), "manage_route", cfg.ManageRoute)
 
-	i, o := tl.State()
-	d.Flush(map[string]string{
-		"tail_inode": strconv.FormatUint(i, 10),
-		"tail_off":   strconv.FormatInt(o, 10),
-	})
+	var wg sync.WaitGroup
+	for _, s := range sources {
+		wg.Add(1)
+		go func(src source.Source) {
+			defer wg.Done()
+			if err := src.Run(ctx, d.Handle); err != nil && ctx.Err() == nil {
+				log.Error("source exited", "source", src.Name(), "err", err)
+			}
+		}(s)
+	}
+	wg.Wait()
+
+	d.Flush(nil)
 	log.Info("brutald stopped")
 }

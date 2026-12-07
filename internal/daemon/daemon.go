@@ -1,5 +1,5 @@
-// Package daemon holds brutald's state machine: log events -> rules, expiry, and
-// reconciliation between kernel, memory and the SQLite store.
+// Package daemon holds brutald's state machine: API events -> rules, expiry, and
+// reconciliation between kernel, memory and the bbolt store.
 package daemon
 
 import (
@@ -10,7 +10,7 @@ import (
 
 	"brutald/internal/config"
 	"brutald/internal/kernel"
-	"brutald/internal/logparse"
+	"brutald/internal/source"
 	"brutald/internal/store"
 )
 
@@ -102,8 +102,8 @@ func (d *Daemon) Load() error {
 }
 
 // Handle processes an authenticated (user, client address) observation.
-func (d *Daemon) Handle(ev logparse.Event, addr netip.Addr) {
-	if ev.Kind != logparse.KindUser || !usable(addr) {
+func (d *Daemon) Handle(ev source.Event) {
+	if ev.User == "" || !usable(ev.Addr) {
 		return
 	}
 	now := d.now()
@@ -112,10 +112,10 @@ func (d *Daemon) Handle(ev logparse.Event, addr netip.Addr) {
 		seen = now
 	}
 	if now.Sub(seen) > d.cfg.TTL.D() {
-		return // replayed history older than the TTL
+		return // historical event older than the TTL
 	}
 	rate := d.cfg.RateBps(ev.User)
-	p := hostPrefix(addr)
+	p := hostPrefix(ev.Addr)
 
 	d.mu.Lock()
 	defer d.mu.Unlock()

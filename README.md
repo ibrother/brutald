@@ -1,15 +1,19 @@
 # brutald
 
-`brutald` 是一个轻量级 Linux 守护进程：通过实时监听 [sing-box](https://sing-box.sagernet.org/) 日志，识别已认证用户的客户端公网 IP，并自动为对应 IP 下发和维护 `tcp-brutal` 内核加速规则与路由策略。
+`brutald` 是一个轻量级 Linux 守护进程：通过原生 gRPC API 实时对接 [sing-box](https://sing-box.sagernet.org/)（1.14+）和/或 [Xray-core](https://github.com/XTLS/Xray-core)，获取已认证用户的客户端公网 IP，并自动下发和维护 `tcp-brutal` 内核加速规则与路由策略。
 
 ## 功能特性
 
-- **精准识别已认证用户**：解析 sing-box 日志中的连接 ID，关联 `inbound connection from <ip>` 与 `[user] inbound ...`，仅对已通过认证的用户公网 IP 生效（自动忽略回环、链路本地、未指定及组播地址）。
+- **纯 API 接入，零日志依赖**：
+  - **sing-box 1.14+**：订阅原生 `api` service 的 `daemon.StartedService/SubscribeConnections` 实时事件流（毫秒级推送新连接，支持 Bearer `secret` 认证、TLS 与入站 tag 白名单，断线自动退避重连）。
+  - **Xray-core**：查询 `StatsService`（优先单次 RPC `GetUsersStats`，遇到旧版自动降级为 `GetAllOnlineUsers` + `GetStatsOnlineIpList`）。
+  - **多源并发**：支持在 `[[sources]]` 中同时配置一个或多个 sing-box / Xray 实例，无需开启访问日志落盘。
+- **精准识别已认证用户**：仅处理携带已认证用户标识（sing-box 用户名 / Xray client `email`）的连接，自动忽略回环、链路本地、未指定及组播地址。
 - **按用户配置带宽（支持 NAT 合并）**：支持默认带宽与按用户名分别设置速率（Mbps）；当多个用户共享同一公网 IP 时，自动取活跃用户中的最高速率。
 - **自动维护内核规则与路由**：
   - 向 `/proc/net/tcp_brutal/rules` 写入并同步速率规则（支持 `gain` 与 `lock`）。
   - 通过 Netlink 自动维护 `congctl [lock] brutal` 主机路由（protocol `233`，无需调用外部 `ip` 命令）。
-- **状态持久化与低写盘开销**：使用嵌入式 `bbolt` 数据库持久化规则与日志读取偏移量（支持日志轮转/截断续读）；通过 `renew_before` 延迟续期机制大幅降低磁盘写入。
+- **状态持久化与低写盘开销**：使用嵌入式 `bbolt` 数据库持久化规则；通过 `renew_before` 延迟续期机制大幅降低磁盘写入。
 - **自动过期与内核状态对账**：定期与内核规则对账，按 `ttl` 自动回收不活跃 IP 的规则和路由，重启后自动恢复。
 
 ---
@@ -17,16 +21,43 @@
 ## 前置要求
 
 1. **已加载 `tcp_brutal` 内核模块**，且系统存在规则接口文件 `/proc/net/tcp_brutal/rules`。
-2. **sing-box 已启用文件日志**（日志级别需包含 `info`，以输出入站连接与用户名信息），例如：
+2. **已启用对应的上游 API**（按你使用的代理服务端二选一或同时启用）：
+
+   #### sing-box 1.14+（原生 `api` service）
    ```json
    {
-     "log": {
-       "level": "info",
-       "output": "/var/log/sing-box/box.log",
-       "timestamp": true
+     "services": [
+       {
+         "type": "api",
+         "tag": "api",
+         "listen": "127.0.0.1",
+         "listen_port": 9090,
+         "secret": "your-optional-secret"
+       }
+     ]
+   }
+   ```
+
+   #### Xray-core（gRPC `StatsService`）
+   ```json
+   {
+     "api": {
+       "tag": "api",
+       "listen": "127.0.0.1:8080",
+       "services": ["StatsService"]
+     },
+     "stats": {},
+     "policy": {
+       "levels": {
+         "0": {
+           "statsUserOnline": true
+         }
+       }
      }
    }
    ```
+   > 注意：Xray 入站 `clients[]` 中需为已认证用户配置非空 `"email"`，且确保 Xray 能获取到客户端真实公网 IP（若经反代或回落，需正确传递真实 IP，避免来源为 `127.0.0.1` 被 Xray `OnlineMap` 忽略）。
+
 3. Linux `amd64` (`x86_64`) 或 `arm64` (`aarch64`) 环境（推荐使用 systemd 管理服务）。
 
 ---
@@ -134,9 +165,6 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w -X main.version=$(git describe 
 配置文件位于 `/etc/brutald/config.toml`（默认模板见 [deploy/config.toml](deploy/config.toml)）：
 
 ```toml
-# sing-box 日志文件路径
-log_file  = "/var/log/sing-box/box.log"
-
 # bbolt 状态数据库路径
 db_path   = "/var/lib/brutald/brutald.db"
 
@@ -162,7 +190,22 @@ manage_route = true
 gain = 0
 lock = true
 
-# 按 sing-box 日志中的用户名 [name] 单独设置带宽（Mbps）
+# 上游 API 数据源（至少配置一个，可同时配置多个 sing-box / xray）
+[[sources]]
+type    = "sing-box"
+address = "127.0.0.1:9090"   # 也支持 unix:///path/to/api.sock
+# secret       = ""          # 可选：sing-box api service 的 secret
+# tls          = false       # 可选：是否启用 gRPC TLS
+# tls_insecure = false       # 可选：跳过 TLS 证书校验
+# server_name  = ""          # 可选：TLS SNI
+# inbounds     = ["vless-in"] # 可选：仅接受指定 inbound tag 的连接事件
+
+# [[sources]]
+# type          = "xray"
+# address       = "127.0.0.1:8080"
+# poll_interval = "2s"       # 可选：Xray StatsService 轮询周期（默认 2s，最小 500ms）
+
+# 按用户名（sing-box 用户名或 Xray client email）单独设置带宽（Mbps）
 [users]
 # alice = 200
 # bob = 50

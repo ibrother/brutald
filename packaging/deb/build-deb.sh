@@ -71,10 +71,10 @@ Priority: optional
 Installed-Size: ${INSTALLED_SIZE}
 Recommends: systemd
 Homepage: https://github.com/ibrother/brutald
-Description: Dynamic tcp-brutal rule daemon for sing-box
- brutald watches sing-box logs for authenticated client connections,
- extracts their public IP addresses, and dynamically manages tcp-brutal
- kernel pacing rules and congestion-control routes.
+Description: Dynamic tcp-brutal rule daemon for sing-box and Xray
+ brutald connects to sing-box (1.14+ native API) and/or Xray (StatsService)
+ gRPC APIs to observe authenticated client public IP addresses and dynamically
+ manages tcp-brutal kernel pacing rules and congestion-control routes.
 EOF
 
 cat > "${PKG_ROOT}/DEBIAN/conffiles" <<'EOF'

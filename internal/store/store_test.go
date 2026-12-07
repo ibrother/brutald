@@ -21,7 +21,7 @@ func TestRoundTrip(t *testing.T) {
 	if err := s.Replace(rows); err != nil {
 		t.Fatal(err)
 	}
-	if err := s.Save(nil, []netip.Prefix{rows[0].Prefix}, map[string]string{"tail_inode": "55", "tail_off": "1234"}); err != nil {
+	if err := s.Save(nil, []netip.Prefix{rows[0].Prefix}, map[string]string{"k": "v"}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -54,7 +54,7 @@ func TestRoundTrip(t *testing.T) {
 	if r := m[rows[2].Prefix]; !r.Pinned {
 		t.Errorf("pinned lost %+v", r)
 	}
-	if ino, off := s.TailPos(); ino != 55 || off != 1234 {
-		t.Errorf("tail pos %d %d", ino, off)
+	if v, ok := s.Meta("k"); !ok || v != "v" {
+		t.Errorf("meta k=%q ok=%v", v, ok)
 	}
 }

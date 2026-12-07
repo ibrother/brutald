@@ -1,6 +1,5 @@
 # brutald configuration
 
-log_file  = "/var/log/sing-box/box.log"
 db_path   = "/var/lib/brutald/brutald.db"
 proc_path = "/proc/net/tcp_brutal/rules"
 
@@ -29,9 +28,28 @@ manage_route = true
 gain = 0
 lock = true
 
-# Per-user bandwidth in Mbps. The user name is the "[name]" in sing-box log lines.
+# Upstream API sources (one or more backends may be configured simultaneously).
+#
+# Example 1: sing-box 1.14+ native API service (`services: [{ "type": "api", ... }]`)
+[[sources]]
+type    = "sing-box"
+address = "127.0.0.1:9090"
+# secret       = ""
+# tls          = false
+# tls_insecure = false
+# server_name  = ""
+# inbounds     = ["vless-in"]
+
+# Example 2: Xray-core gRPC StatsService (`statsUserOnline: true`)
+# [[sources]]
+# type          = "xray"
+# address       = "127.0.0.1:8080"
+# poll_interval = "2s"
+
+# Per-user bandwidth in Mbps.
+# For sing-box this matches the user name; for Xray this matches client email.
 # If several users share one public IP (NAT), the highest rate among the recently
 # active ones is applied.
 [users]
-# i = 200
-# alice = 50
+# alice = 200
+# bob = 50

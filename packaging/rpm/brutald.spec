@@ -5,7 +5,7 @@
 Name:           brutald
 Version:        %{_version}
 Release:        1%{?dist}
-Summary:        Dynamic tcp-brutal rule daemon for sing-box
+Summary:        Dynamic tcp-brutal rule daemon for sing-box and Xray
 
 License:        GPL-3.0-or-later
 URL:            https://github.com/ibrother/brutald
@@ -16,9 +16,9 @@ AutoReqProv:    no
 Recommends:     systemd
 
 %description
-brutald watches sing-box logs for authenticated client connections,
-extracts their public IP addresses, and dynamically manages tcp-brutal
-kernel pacing rules and congestion-control routes.
+brutald connects to sing-box (1.14+ native API) and/or Xray (StatsService)
+gRPC APIs to observe authenticated client public IP addresses and dynamically
+manages tcp-brutal kernel pacing rules and congestion-control routes.
 
 %prep
 # Pre-built static Go binary is provided via %{_binary_path}.

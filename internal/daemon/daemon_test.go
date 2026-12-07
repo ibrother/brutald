@@ -11,7 +11,7 @@ import (
 
 	"brutald/internal/config"
 	"brutald/internal/kernel"
-	"brutald/internal/logparse"
+	"brutald/internal/source"
 	"brutald/internal/store"
 )
 
@@ -67,7 +67,7 @@ func setup(t *testing.T, users map[string]float64) (*Daemon, *fakeKernel, *store
 	return d, k, db, &now
 }
 
-func ev(user string) logparse.Event { return logparse.Event{Kind: logparse.KindUser, User: user} }
+func ev(user string, addr netip.Addr) source.Event { return source.Event{User: user, Addr: addr} }
 
 var (
 	ipA = netip.MustParseAddr("114.97.154.240")
@@ -77,14 +77,14 @@ var (
 
 func TestDefaultAndCustomRate(t *testing.T) {
 	d, k, _, _ := setup(t, map[string]float64{"vip": 300})
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	if k.rules[pA] != 12500000 {
 		t.Fatalf("default rate = %d", k.rules[pA])
 	}
 	if _, ok := k.routes[pA]; !ok {
 		t.Fatal("route not installed")
 	}
-	d.Handle(ev("vip"), ip6)
+	d.Handle(ev("vip", ip6))
 	if got := k.rules[netip.MustParsePrefix("2001:db8::1/128")]; got != 37500000 {
 		t.Fatalf("vip rate = %d", got)
 	}
@@ -92,14 +92,14 @@ func TestDefaultAndCustomRate(t *testing.T) {
 
 func TestNATUsesMaxAndLowersAfterExpiry(t *testing.T) {
 	d, k, _, now := setup(t, map[string]float64{"vip": 300})
-	d.Handle(ev("i"), ipA)
-	d.Handle(ev("vip"), ipA)
+	d.Handle(ev("i", ipA))
+	d.Handle(ev("vip", ipA))
 	if k.rules[pA] != 37500000 {
 		t.Fatalf("NAT rate should be max, got %d", k.rules[pA])
 	}
 	// vip goes quiet, i stays active
 	*now = now.Add(23 * time.Hour)
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	*now = now.Add(2 * time.Hour)
 	d.Tick(nil)
 	if k.rules[pA] != 12500000 {
@@ -109,7 +109,7 @@ func TestNATUsesMaxAndLowersAfterExpiry(t *testing.T) {
 
 func TestExpiry(t *testing.T) {
 	d, k, db, now := setup(t, nil)
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	d.Tick(nil)
 	*now = now.Add(25 * time.Hour)
 	d.Tick(nil)
@@ -123,7 +123,7 @@ func TestExpiry(t *testing.T) {
 
 func TestRestoreWhenKernelEmpty(t *testing.T) {
 	d, k, db, _ := setup(t, nil)
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	d.Tick(nil)
 
 	// "reboot": new daemon, empty kernel, same db
@@ -145,7 +145,7 @@ func TestRestoreWhenKernelEmpty(t *testing.T) {
 
 func TestKernelWinsOnMismatch(t *testing.T) {
 	d, k, db, _ := setup(t, nil)
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	d.Tick(nil)
 
 	// someone changed the kernel behind our back
@@ -175,11 +175,12 @@ func TestKernelWinsOnMismatch(t *testing.T) {
 
 func TestIgnoresBadAddrsAndStaleHistory(t *testing.T) {
 	d, k, _, _ := setup(t, nil)
-	d.Handle(ev("i"), netip.MustParseAddr("127.0.0.1"))
-	d.Handle(ev("i"), netip.Addr{})
-	old := ev("i")
+	d.Handle(ev("i", netip.MustParseAddr("127.0.0.1")))
+	d.Handle(ev("i", netip.Addr{}))
+	d.Handle(ev("", ipA))
+	old := ev("i", ipA)
 	old.Time = time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
-	d.Handle(old, ipA)
+	d.Handle(old)
 	if len(k.rules) != 0 {
 		t.Fatalf("unexpected rules: %v", k.rules)
 	}
@@ -194,7 +195,7 @@ func (c *countDB) Replace(r []store.Row) error { c.replaces++; return c.Persiste
 
 func TestFailedKernelDeleteDoesNotResurrect(t *testing.T) {
 	d, k, _, now := setup(t, nil)
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	d.Tick(nil)
 	*now = now.Add(25 * time.Hour)
 
@@ -217,14 +218,14 @@ func TestRenewOnlyWhenOnDiskLifetimeIsNearlyUp(t *testing.T) {
 	c := &countDB{Persister: d.db}
 	d.db = c
 
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	d.Tick(nil)
 	if c.replaces != 1 {
 		t.Fatalf("creation must be written immediately, replaces=%d", c.replaces)
 	}
 	for h := 1; h <= 22; h++ { // busy IP, one connection per hour
 		*now = now.Add(time.Hour)
-		d.Handle(ev("i"), ipA)
+		d.Handle(ev("i", ipA))
 		d.Tick(nil)
 	}
 	if c.replaces != 1 {
@@ -236,7 +237,7 @@ func TestRenewOnlyWhenOnDiskLifetimeIsNearlyUp(t *testing.T) {
 	if c.replaces != 1 {
 		t.Fatalf("idle IP must not trigger a renewal, replaces=%d", c.replaces)
 	}
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	d.Tick(nil)
 	if c.replaces != 2 {
 		t.Fatalf("renewal expected once lifetime <= renew_before and IP is active, replaces=%d", c.replaces)
@@ -248,7 +249,7 @@ func TestRenewOnlyWhenOnDiskLifetimeIsNearlyUp(t *testing.T) {
 
 	// a clean shutdown writes the exact time even though no renewal was due
 	*now = now.Add(time.Minute)
-	d.Handle(ev("i"), ipA)
+	d.Handle(ev("i", ipA))
 	d.Tick(nil)
 	if c.replaces != 2 {
 		t.Fatalf("unexpected write, replaces=%d", c.replaces)

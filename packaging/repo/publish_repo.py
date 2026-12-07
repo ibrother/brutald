@@ -370,7 +370,7 @@ def main() -> None:
     rpm_root.mkdir(parents=True, exist_ok=True)
     (rpm_root / "brutald.repo").write_text(
         f"""[brutald]
-name=brutald - tcp-brutal dynamic rule daemon for sing-box
+name=brutald - tcp-brutal dynamic rule daemon for sing-box and Xray
 baseurl={base_url}/rpm/fedora/$releasever/$basearch/
 enabled=1
 gpgcheck=1

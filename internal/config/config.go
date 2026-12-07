@@ -3,6 +3,7 @@ package config
 
 import (
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/BurntSushi/toml"
@@ -22,8 +23,18 @@ func (d *Duration) UnmarshalText(b []byte) error {
 
 func (d Duration) D() time.Duration { return time.Duration(d) }
 
+type SourceConfig struct {
+	Type         string   `toml:"type"`          // "sing-box" or "xray"
+	Address      string   `toml:"address"`       // e.g. "127.0.0.1:9090" or "unix:///run/sing-box/api.sock"
+	Secret       string   `toml:"secret"`        // optional Bearer token (sing-box)
+	TLS          bool     `toml:"tls"`           // enable TLS for gRPC
+	TLSInsecure  bool     `toml:"tls_insecure"`  // skip TLS certificate verification
+	ServerName   string   `toml:"server_name"`   // optional TLS SNI override
+	Inbounds     []string `toml:"inbounds"`      // optional inbound tag allowlist (sing-box)
+	PollInterval Duration `toml:"poll_interval"` // polling interval (xray; default 2s)
+}
+
 type Config struct {
-	LogFile           string             `toml:"log_file"`
 	DBPath            string             `toml:"db_path"`
 	ProcPath          string             `toml:"proc_path"`
 	DefaultMbps       float64            `toml:"default_mbps"`
@@ -33,12 +44,12 @@ type Config struct {
 	ManageRoute       bool               `toml:"manage_route"`
 	Gain              uint32             `toml:"gain"` // tenths; 0 = kernel default
 	Lock              bool               `toml:"lock"`
+	Sources           []SourceConfig     `toml:"sources"`
 	Users             map[string]float64 `toml:"users"` // user -> Mbps
 }
 
 func defaults() *Config {
 	return &Config{
-		LogFile:           "/var/log/sing-box/box.log",
 		DBPath:            "/var/lib/brutald/brutald.db",
 		ProcPath:          "/proc/net/tcp_brutal/rules",
 		DefaultMbps:       100,
@@ -79,8 +90,31 @@ func (c *Config) validate() error {
 	if c.RenewBefore.D() <= 0 || c.RenewBefore.D() > c.TTL.D() {
 		return fmt.Errorf("renew_before must be > 0 and <= ttl")
 	}
-	if c.LogFile == "" || c.DBPath == "" || c.ProcPath == "" {
-		return fmt.Errorf("log_file, db_path and proc_path must be set")
+	if c.DBPath == "" || c.ProcPath == "" {
+		return fmt.Errorf("db_path and proc_path must be set")
+	}
+	if len(c.Sources) == 0 {
+		return fmt.Errorf("at least one [[sources]] entry must be configured")
+	}
+	for i := range c.Sources {
+		s := &c.Sources[i]
+		s.Type = strings.ToLower(strings.TrimSpace(s.Type))
+		s.Address = strings.TrimSpace(s.Address)
+		if s.Address == "" {
+			return fmt.Errorf("sources[%d]: address must be set", i)
+		}
+		switch s.Type {
+		case "sing-box":
+		case "xray":
+			if s.PollInterval == 0 {
+				s.PollInterval = Duration(2 * time.Second)
+			}
+			if s.PollInterval.D() < 500*time.Millisecond {
+				return fmt.Errorf("sources[%d]: poll_interval must be >= 500ms", i)
+			}
+		default:
+			return fmt.Errorf("sources[%d]: unsupported type %q (supported: \"sing-box\", \"xray\")", i, s.Type)
+		}
 	}
 	return nil
 }
