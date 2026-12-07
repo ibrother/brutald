@@ -1,5 +1,5 @@
 [brutald]
-name=brutald - tcp-brutal dynamic rule daemon for sing-box
+name=brutald - tcp-brutal dynamic rule daemon for sing-box and Xray
 baseurl=https://ibrother.github.io/brutald/rpm/fedora/$releasever/$basearch/
 enabled=1
 gpgcheck=1
